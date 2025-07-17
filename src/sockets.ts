@@ -77,8 +77,10 @@ const deploy = async (ws:any, json:any): Promise<void> => {
     const {network, id, contract, build} = json.data;
     if(!network || !id || !contract) return console.error("invalid deploy message", json);
 
+    const chain = new ChainService(network);
+
     try {
-        ChainService.deployProjectToTestnet(network, id, contract, build).then((result:any) => {
+        chain.deployProjectToTestnet(id, contract, build).then((result:any) => {
             ws.send(JSON.stringify({type: 'deploy-status', data: result}));
         });
     } catch (error) {
@@ -91,8 +93,10 @@ const interact = async (ws:any, json:any): Promise<void> => {
     const {network, contract, actionData, senderAccount} = json.data;
     if(!network || !contract || !actionData || !senderAccount) return console.error("invalid interact message", json);
 
+    const chain = new ChainService(network);
+
     try {
-        ChainService.interactWithContract(network, contract, actionData, senderAccount).then((result:any) => {
+        chain.interactWithContract(contract, actionData, senderAccount).then((result:any) => {
             ws.send(JSON.stringify({type: 'interaction-status', data: result}));
         });
     } catch (error) {
@@ -104,8 +108,10 @@ const getTableData = async (ws:any, json:any): Promise<void> => {
     const {network, contract, table, scope} = json.data;
     if(!network || !contract || !table || !scope) return console.error("invalid table-data message", json);
 
+    const chain = new ChainService(network);
+
     try {
-        ChainService.getTableData(network, contract, table, scope).then((result:any) => {
+        chain.getTableData(contract, table, scope).then((result:any) => {
             ws.send(JSON.stringify({type: 'table-result', data: result}));
         });
     } catch (error) {

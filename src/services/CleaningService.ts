@@ -16,6 +16,12 @@ export default class CleaningService {
     public static clean(): void {
         console.log("Attempting to clean old projects from tmp_projects");
 
+        // check if tmp_projects exists
+        if (!fs.existsSync('tmp_projects')) {
+            console.log("No tmp_projects directory found, skipping cleaning.");
+            return;
+        }
+
         const folders = fs.readdirSync('tmp_projects', { withFileTypes: true })
             .filter(dirent => dirent.isDirectory())
             .map(dirent => dirent.name);
