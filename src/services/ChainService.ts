@@ -1,47 +1,52 @@
-import BuildQueueService from "./BuildQueueService";
-
 require('dotenv').config();
-
-// @ts-ignore
-import ecc from 'eosjs-ecc';
-// @ts-ignore
-const accountCreator:string = process.env.TESTNET_ACCOUNT;
-// @ts-ignore
-const accountCreatorPrivateKey:string = process.env.TESTNET_ACCOUNT_KEY;
-const publicKey = ecc.privateToPublic(accountCreatorPrivateKey);
-
-
+import BuildQueueService from "./BuildQueueService";
+import {ChainDefinition, PrivateKey} from "@wharfkit/session";
 import {Session, Serializer, ABI, Chains} from "@wharfkit/session"
 import { WalletPluginPrivateKey } from "@wharfkit/wallet-plugin-privatekey"
 import {TransactPluginResourceProvider} from '@wharfkit/transact-plugin-resource-provider'
-
-const walletPlugin = new WalletPluginPrivateKey(accountCreatorPrivateKey)
-
 import fs from 'fs';
 import "isomorphic-fetch";
+
+const accountCreator:string = process.env.TESTNET_ACCOUNT!;
+const accountCreatorPrivateKey:string = process.env.TESTNET_ACCOUNT_KEY!;
+const publicKey = PrivateKey.from(accountCreatorPrivateKey).toPublic().toLegacyString();
+const walletPlugin = new WalletPluginPrivateKey(accountCreatorPrivateKey)
 
 const sessionOpts = {
     transactPlugins: [
         new TransactPluginResourceProvider(),
     ],
 };
-const session = new Session({
-    actor: accountCreator,
-    permission: "active",
-    chain: Chains.Jungle4,
-    walletPlugin,
-}, sessionOpts)
+
+const testnet = ChainDefinition.from({
+    id: 'fd9a91e770f68244eaa61265434155a01f14a63a93d37d87e771973149277eb8',
+    url: 'https://api.testnet-1.vaulta.com/',
+})
+
+const getSession = (network:string) => {
+    switch(network){
+        case "jungle":
+            return new Session({
+                actor: accountCreator,
+                permission: "active",
+                chain: Chains.Jungle4,
+                walletPlugin,
+            }, sessionOpts);
+        case "devnet":
+            return new Session({
+                actor: accountCreator,
+                permission: "active",
+                chain: testnet,
+                walletPlugin,
+            }, sessionOpts);
+        default:
+            throw new Error("Unknown network: " + network);
+
+    }
+}
 
 const powerup = (account:any) => [{
-    account: 'greymassnoop',
-    name: 'noop',
-    authorization: [{
-        actor: accountCreator,
-        permission: 'active',
-    }],
-    data: {}
-},{
-    account: 'eosio',
+    account: 'core.vaulta',
     name: 'powerup',
     authorization: [{
         actor: accountCreator,
@@ -53,7 +58,7 @@ const powerup = (account:any) => [{
         days: 1,
         net_frac: 100000000000,
         cpu_frac: 100000000000,
-        max_payment: '8.0000 EOS',
+        max_payment: '8.0000 A',
     },
 }];
 
@@ -62,10 +67,15 @@ export class ChainStatus {
 }
 
 export default class ChainService {
+    private session: Session;
 
-    static spamFaucet() {
+    constructor(network:string) {
+        this.session = getSession(network);
+    }
+
+    spamFaucet() {
         setInterval(async () => {
-            const result = await session.transact({
+            const result = await this.session.transact({
                 actions: [{
                     account: 'eosio.faucet',
                     name: 'send',
@@ -82,7 +92,7 @@ export default class ChainService {
         }, 1000);
     }
 
-    static generateEosAccountName(): string {
+    generateAccountName(): string {
         const regex = /(^[a-z1-5.]{0,11}[a-z1-5]$)|(^[a-z1-5.]{12}[a-j1-5]$)/;
         let accountName = "";
         while(!accountName.match(regex)){
@@ -91,46 +101,60 @@ export default class ChainService {
         return accountName;
     }
 
-    static async jungleAccountExists(accountName:string): Promise<boolean> {
-        return await session.client.v1.chain.get_account(accountName).then((result:any) => {
+    async accountExists(accountName:string): Promise<boolean> {
+        return await this.session.client.v1.chain.get_account(accountName).then((result:any) => {
             return true;
         }).catch((error:any) => {
             return false;
         });
     }
 
-    static async findAvailableJungleAccountName(): Promise<string> {
-        let accountName = this.generateEosAccountName();
-        while(await this.jungleAccountExists(accountName)){
-            accountName = this.generateEosAccountName();
+    async findAvailableName(): Promise<string> {
+        let accountName = this.generateAccountName();
+        while(await this.accountExists(accountName)){
+            accountName = this.generateAccountName();
         }
         return accountName;
     }
 
-    static async createJungleAccount(): Promise<string> {
-        const accountName = await this.findAvailableJungleAccountName();
-        const result = await session.transact({
-            actions: [{
-                account: 'eosio.faucet',
-                name: 'create',
+    async createTestnetAccount(): Promise<string> {
+        const accountName = await this.findAvailableName();
+        const created = await this.session.transact({
+            actions:[...powerup(accountCreator),{
+                account: 'core.vaulta',
+                name: 'newaccount2',
                 authorization: [{
                     actor: accountCreator,
                     permission: 'active',
                 }],
                 data: {
-                    account: accountName,
+                    creator: accountCreator,
+                    name: accountName,
                     key: publicKey
                 },
+            },{
+                account: 'core.vaulta',
+                name: 'buyrambytes',
+                authorization: [{
+                    actor: accountCreator,
+                    permission: 'active',
+                }],
+                data: {
+                    payer: accountCreator,
+                    receiver: accountName,
+                    bytes: 3000,
+                },
             }]
-        });
+        })
+
         return accountName;
     }
 
-    static async addCodePermissionToJungleAccount(account:string){
+    async addCodePermissionToAccount(account:string){
         // Add eosio.code permission to active permission
-        const result = await session.transact({
+        const result = await this.session.transact({
             actions: [...powerup(account),{
-                account: 'eosio',
+                account: 'core.vaulta',
                 name: 'updateauth',
                 authorization: [{
                     actor: account,
@@ -165,11 +189,11 @@ export default class ChainService {
         });
     }
 
-    static async trySetJungleContract(account:string, wasm:any, abi:any, tries:number = 0): Promise<boolean|string> {
+    async trySetContract(account:string, wasm:any, abi:any, tries:number = 0): Promise<boolean|string> {
         const estimatedRam = (wasm.length * 10) + JSON.stringify(abi).length + 100;
-        const result = await session.transact({
+        const result = await this.session.transact({
             actions: [...powerup(account),{
-                account: 'eosio',
+                account: 'core.vaulta',
                 name: 'buyrambytes',
                 authorization: [{
                     actor: accountCreator,
@@ -181,7 +205,7 @@ export default class ChainService {
                     bytes: estimatedRam,
                 },
             },{
-                account: 'eosio',
+                account: 'core.vaulta',
                 name: 'setcode',
                 authorization: [{
                     actor: account,
@@ -194,7 +218,7 @@ export default class ChainService {
                     code: wasm,
                 },
             },{
-                account: 'eosio',
+                account: 'core.vaulta',
                 name: 'setabi',
                 authorization: [{
                     actor: account,
@@ -210,8 +234,11 @@ export default class ChainService {
             }]
         }).then((result:any) => {
             return true;
-        }).catch((error:any) => {
-            console.error("error deploying contract to jungle", error);
+        }).catch((error:any): any => {
+            console.error("error deploying contract to testnet", error);
+            if(!!error.message){
+                return error.message;
+            }
             return error;
         });
 
@@ -219,14 +246,10 @@ export default class ChainService {
             return true;
         }
 
-        if(tries < 3){
-            return await this.trySetJungleContract(account, wasm, abi, tries + 1);
-        }
-
         return result;
     }
 
-    static async setJungleContract(account:string, id:string, contract:string): Promise<boolean|string> {
+    async setContract(account:string, id:string, contract:string): Promise<boolean|string> {
         let wasm:any;
         let abi:any;
 
@@ -242,13 +265,10 @@ export default class ChainService {
             throw new Error("You must build your project before deploying it");
         }
 
-        return this.trySetJungleContract(account, wasm, abi);
+        return this.trySetContract(account, wasm, abi);
     }
 
-    static async deployProjectToTestnet(network:string, id:string, contract:string, build:boolean): Promise<ChainStatus> {
-        if(network !== "jungle"){
-            return new ChainStatus(false, "network not supported");
-        }
+    async deployProjectToTestnet(id:string, contract:string, build:boolean): Promise<ChainStatus> {
         try {
             if(build) {
                 const built = await BuildQueueService.buildContract(id);
@@ -258,17 +278,17 @@ export default class ChainService {
             // remove .cpp or .entry.cpp
             contract = contract.replace(/\.entry\.cpp/g, "").replace(/\.cpp/g, "");
 
-            const newJungleAccount = await this.createJungleAccount();
+            const newTestnetAccount = await this.createTestnetAccount();
             await new Promise(resolve => setTimeout(resolve, 1000));
-            await this.addCodePermissionToJungleAccount(newJungleAccount);
+            await this.addCodePermissionToAccount(newTestnetAccount);
             await new Promise(resolve => setTimeout(resolve, 1000));
-            const result = await this.setJungleContract(newJungleAccount, id, contract);
+            const result:any = await this.setContract(newTestnetAccount, id, contract);
 
 
             if(result === true){
                 let abi = JSON.parse(fs.readFileSync(`tmp_projects/${id}/build/${contract}.abi`, 'utf8'))
                 const details = {
-                    account: newJungleAccount,
+                    account: newTestnetAccount,
                     actions: abi.actions.map((action:any) => {
                         return {
                             name: action.name,
@@ -290,22 +310,24 @@ export default class ChainService {
             return new ChainStatus(false, result);
         } catch (error) {
             console.error("error deploying project files", error);
-            if(typeof error === "string") return new ChainStatus(false, error);
+            if(typeof error === "string") {
+                return new ChainStatus(false, error);
+            }
+            if(!!error.message){
+                return new ChainStatus(false, error.message);
+            }
             return new ChainStatus(false, error);
         }
     }
 
 
-    static async interactWithContract(network:string, contract:string, actionData:any, senderAccount:string): Promise<any> {
-        if(network !== "jungle"){
-            return new ChainStatus(false, "network not supported");
-        }
+    async interactWithContract(contract:string, actionData:any, senderAccount:string): Promise<any> {
         // REALLY hacky way to estimate possible RAM usage
         const estimatedRam = JSON.stringify(actionData.params).length + 1000;
         try {
-            return await session.transact({
+            return await this.session.transact({
                 actions: [...powerup(senderAccount),{
-                    account: 'eosio',
+                    account: 'core.vaulta',
                     name: 'buyrambytes',
                     authorization: [{
                         actor: accountCreator,
@@ -333,16 +355,19 @@ export default class ChainService {
             });
         } catch (error) {
             console.error("error interacting with contract", error);
+            if(typeof error === "string") {
+                return new ChainStatus(false, error);
+            }
+            if(!!error.message){
+                return new ChainStatus(false, error.message);
+            }
             return new ChainStatus(false, error);
         }
     }
 
-    static async getTableData(network:string, contract:string, table:string, scope:string): Promise<any> {
-        if(network !== "jungle"){
-            return new ChainStatus(false, "network not supported");
-        }
+    async getTableData(contract:string, table:string, scope:string): Promise<any> {
         try {
-            const result = await session.client.v1.chain.get_table_rows({
+            const result = await this.session.client.v1.chain.get_table_rows({
                 json: true,
                 code: contract,
                 scope: scope,

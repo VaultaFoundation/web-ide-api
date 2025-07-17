@@ -45,16 +45,35 @@ const buildContractFromProject = async (project:any, id:string|null = null): Pro
 const executeOptions = { timeout: 60 * 2 * 1000 };
 
 
-const findContractName = (file:any) => {
+const findContractName = (file:any, allFiles:any) => {
     try {
-        if(file.content.includes('//contractName:')){
-            return file.content.split("//contractName:")[1].split("\n")[0].trim();
+        const find = (_file:any) => {
+            if(_file.content.includes('//contractName:')){
+                return _file.content.split("//contractName:")[1].split("\n")[0].trim();
+            }
+            else if(_file.content.includes('// contractName:')){
+                return _file.content.split("// contractName:")[1].split("\n")[0].trim();
+            }
+            else if(_file.content.includes('CONTRACT')){
+                return _file.content.split("CONTRACT")[1].split(":")[0].trim()
+            }
+            else if(_file.content.includes('[[eosio::contract]]')) {
+                return _file.content.split(`[[eosio::contract]]`)[1].split(":")[0].trim();
+            }
+            else if(_file.content.includes('[[eosio::contract(')) {
+                return _file.content.split(`[[eosio::contract("`)[1].split(`")]]`)[0].trim();
+            }
         }
-        else if(file.content.includes('CONTRACT')){
-            return file.content.split("CONTRACT")[1].split(":")[0].trim()
-        }
-        else if(file.content.includes('[[eosio::contract')) {
-            return file.content.split(`[[eosio::contract("`)[1].split(`")]]`)[0].trim();
+
+        const found = find(file);
+        if(found) return found;
+
+        // nothing found in the cpp files, so let's try to find an hpp file with the same name and check that
+        const hppFileName = file.name.replace(".entry.cpp", ".hpp").replace(".cpp", ".hpp");
+        const hppFile = allFiles.find((x:any) => x.name === hppFileName);
+        if(hppFile) {
+            const foundInHpp = find(hppFile);
+            if(foundInHpp) return foundInHpp;
         }
     } catch (error) {
         console.error("Error splitting file", error, file.name);
@@ -87,7 +106,7 @@ const buildContractFromSource = async (project:any, id:string): Promise<BuildSta
 
     let timeTaken = Date.now();
     for(let file of buildableFiles){
-        const contractName = findContractName(file);
+        const contractName = findContractName(file, project.files);
         if(!contractName) return new BuildStatus(false, `No contract name found for: ${file.name}. You can try adding a comment to your cpp entry file with the contract name like this: '//contractName:<name>'`);
 
         const fileName = file.name.replace(".entry.cpp", "").replace(".cpp", "");
@@ -103,27 +122,6 @@ const buildContractFromSource = async (project:any, id:string): Promise<BuildSta
 
             const stripped = buildResult.replace(new RegExp(localPath, "g"), "").replace(new RegExp("/"+id+".cpp", "g"), file.name);
             return new BuildStatus(false, stripped);
-        }
-
-        // export memory from wasm
-        // something is not working with piping in the wat on my env, so using a temp file
-        const exportTmp = await execute(
-            `wasm2wat tmp_projects/${id}/build/${fileName}.wasm | sed -e 's|(memory |(memory (export "memory") |' > tmp_projects/${id}/build/${fileName}.wat`,
-            executeOptions
-        ).then(x => true).catch(err => {
-            console.error("Error exporting memory", err);
-            return false;
-        })
-        if(exportTmp) {
-            await execute(
-                `wat2wasm -o tmp_projects/${id}/build/${fileName}.wasm tmp_projects/${id}/build/${fileName}.wat`,
-                executeOptions
-            ).catch(err => {
-                console.error("Error exporting memory 2", err);
-            })
-            try { await execute(`rm tmp_projects/${id}/build/${fileName}.wat`, executeOptions); } catch (error) {
-                console.error("Error cleaning wat file", error);
-            }
         }
 
     }
