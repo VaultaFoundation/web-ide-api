@@ -1,3 +1,4 @@
+import { isSafeName } from "@src/util/safe";
 import fs from "fs";
 import BuildService from "@src/services/BuildService";
 import { uuid } from 'uuidv4';
@@ -38,6 +39,7 @@ const save = async (ws:any, json:any): Promise<void> => {
     if(!json.data.id){
         json.data.id = `contract-${uuid()}`;
     }
+    if(!isSafeName(json.data.id)) return console.error("invalid project id");
 
     try { fs.mkdirSync(`tmp_projects/${json.data.id}/`, { recursive: true });
     } catch (error) {}
@@ -47,7 +49,7 @@ const save = async (ws:any, json:any): Promise<void> => {
 }
 
 const load = async (ws:any, json:any): Promise<void> => {
-    if(!json || !json.data) return console.error("invalid load message", json);
+    if(!json || !isSafeName(json.data)) return console.error("invalid load message");
     try {
         const project = fs.readFileSync(`tmp_projects/${json.data}/${json.data}.json`, 'utf8');
         ws.send(JSON.stringify({type: 'loaded', data: project}));

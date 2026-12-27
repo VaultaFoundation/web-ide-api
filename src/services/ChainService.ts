@@ -4,6 +4,7 @@ import {ChainDefinition, PrivateKey} from "@wharfkit/session";
 import {Session, Serializer, ABI, Chains} from "@wharfkit/session"
 import { WalletPluginPrivateKey } from "@wharfkit/wallet-plugin-privatekey"
 import {TransactPluginResourceProvider} from '@wharfkit/transact-plugin-resource-provider'
+import { isSafeName } from "../util/safe";
 import fs from 'fs';
 import "isomorphic-fetch";
 
@@ -269,6 +270,8 @@ export default class ChainService {
     }
 
     async deployProjectToTestnet(id:string, contract:string, build:boolean): Promise<ChainStatus> {
+        if(!isSafeName(id) || !isSafeName(contract)) return new ChainStatus(false, "Invalid project id or contract name");
+
         try {
             if(build) {
                 const built = await BuildQueueService.buildContract(id);

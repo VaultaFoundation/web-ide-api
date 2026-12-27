@@ -1,8 +1,13 @@
 import { Router } from 'express';
 import BuildService from "@src/services/BuildService";
+import { isSafeName } from "@src/util/safe";
 import fs from "fs";
 
 const router = Router();
+
+const checkName = (req:any, res:any, next:any, name:string) => isSafeName(name) ? next() : res.status(400).send("Invalid project id or contract name");
+router.param('id', checkName);
+router.param('contract', checkName);
 
 
 router.get('/', async (req, res) => {
