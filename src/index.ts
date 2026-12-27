@@ -10,6 +10,9 @@ import * as WebSocket from 'ws';
 import ChainService from "./services/ChainService";
 import BuildQueueService from "@src/services/BuildQueueService";
 import CleaningService from "@src/services/CleaningService";
+import { isSandboxOn } from "@src/util/sandbox";
+
+if(!isSandboxOn()) logger.warn("SANDBOX=off: the compiler can read every file that this API can read, .env included");
 
 // if(process.env.SPAM_FAUCET) ChainService.spamFaucet();
 BuildQueueService.setup();

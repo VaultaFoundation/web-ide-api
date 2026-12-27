@@ -1,6 +1,8 @@
 import execute from "../util/execute";
+import { hasSafeFiles, isSafeName } from "../util/safe";
 import fs from "fs";
 import rimraf from "rimraf";
+import { randomUUID } from "crypto";
 
 let localPath:any = null;
 
@@ -23,7 +25,8 @@ const buildContract = async (id:string): Promise<BuildStatus> => {
 }
 
 const buildContractFromProject = async (project:any, id:string|null = null): Promise<BuildStatus> => {
-    if(!id) id = Math.round(Math.random() * 10000000000000) + 100 + "-VSCODE";
+    if(!id) id = randomUUID() + "-VSCODE";
+    if(!isSafeName(id) || !hasSafeFiles(project)) return new BuildStatus(false, "Invalid project id, file name or path");
 
     // Make new directory for project
     await rimraf(`tmp_projects/${id}/src`);
@@ -100,23 +103,23 @@ const buildContractFromSource = async (project:any, id:string): Promise<BuildSta
     let compiledFiles = [];
 
     try { fs.mkdirSync(`tmp_projects/${id}/build`, { recursive: true }); } catch (error) {}
-    try { await execute(`rm tmp_projects/${id}/build/*`, executeOptions); } catch (error) {
-        console.error("Error cleaning build directory", error);
-    }
+    for(const file of fs.readdirSync(`tmp_projects/${id}/build`)) fs.rmSync(`tmp_projects/${id}/build/${file}`);
 
     let timeTaken = Date.now();
     for(let file of buildableFiles){
         const contractName = findContractName(file, project.files);
         if(!contractName) return new BuildStatus(false, `No contract name found for: ${file.name}. You can try adding a comment to your cpp entry file with the contract name like this: '//contractName:<name>'`);
 
+        if(!isSafeName(contractName)) return new BuildStatus(false, "Invalid contract name");
+
         const fileName = file.name.replace(".entry.cpp", "").replace(".cpp", "");
 
-        let buildResult:string = await execute(`cdt-cpp -I tmp_projects/${id}/src/include -o tmp_projects/${id}/build/${fileName}.wasm tmp_projects/${id}/src/${file.name} --contract=${contractName} --abigen --no-missing-ricardian-clause`,
+        let buildResult:string = await execute(`tmp_projects/${id}`, "cdt-cpp", ["-I", `tmp_projects/${id}/src/include`, "-o", `tmp_projects/${id}/build/${fileName}.wasm`, `tmp_projects/${id}/src/${file.name}`, `--contract=${contractName}`, "--abigen", "--no-missing-ricardian-clause"],
             executeOptions
         ).catch(x => x) as string;
         if(buildResult !== "") {
             if(!localPath) {
-                localPath = (await execute('pwd')) + `/tmp_projects/${id}`;
+                localPath = process.cwd() + `/tmp_projects/${id}`;
                 localPath = `\\/`+localPath. replace(/(\r\n|\n|\r)/gm, "").split('/').filter((x:any) => !!x).join('\\/');
             }
 
@@ -135,11 +138,11 @@ const buildContractFromSource = async (project:any, id:string): Promise<BuildSta
 
 
     // remove any old zips
-    try { await execute(`rm tmp_projects/${id}/*.zip`, executeOptions); } catch (error) {
+    try { fs.readdirSync(`tmp_projects/${id}`).filter(x => x.endsWith(".zip")).forEach(x => fs.rmSync(`tmp_projects/${id}/${x}`)); } catch (error) {
         console.error("Error cleaning old zips", error);
     }
     try {
-        const zipped = await execute(`cd tmp_projects/${id} && zip --junk-paths ${id}.zip -r ./build`, executeOptions);
+        const zipped = await execute(`tmp_projects/${id}`, "zip", ["--junk-paths", `${id}.zip`, "-r", "./build"], { ...executeOptions, cwd: `tmp_projects/${id}` });
     } catch (error) {
         console.error("error zipping files", error);
     }
@@ -154,6 +157,8 @@ const downloadProject = async (id:string) => {
         let project:any = fs.readFileSync(`tmp_projects/${id}/${id}.json`, 'utf8');
         project = JSON.parse(project);
 
+        if(!isSafeName(id) || !hasSafeFiles(project)) return new BuildStatus(false, "Invalid project id, file name or path");
+
         // Make new directory for project
         try { fs.mkdirSync(`tmp_projects/${id}/src`, { recursive: true }); } catch (error) {}
 
@@ -164,15 +169,11 @@ const downloadProject = async (id:string) => {
         });
 
         // zip everything in the src folder into a new zip
-        await execute(`cd tmp_projects/${id} && zip project.zip -r src`, executeOptions);
-        await execute(`rm -rf tmp_projects/${id}/src`, executeOptions).catch(err =>{
-            console.error("Error cleaning src folder", err);
-        });
+        await execute(`tmp_projects/${id}`, "zip", ["project.zip", "-r", "src"], { ...executeOptions, cwd: `tmp_projects/${id}` });
+        fs.rmSync(`tmp_projects/${id}/src`, { recursive: true, force: true });
 
         setTimeout(() => {
-            execute(`rm tmp_projects/${id}/project.zip`, executeOptions).catch(err => {
-                console.error("Error cleaning project zip", err);
-            });
+            fs.rmSync(`tmp_projects/${id}/project.zip`, { force: true });
         }, 60000);
 
         return new BuildStatus(true, id);
